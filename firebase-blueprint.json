@@ -1,0 +1,297 @@
+{
+  "entities": {
+    "Book": {
+      "title": "Book",
+      "description": "A library catalog book identified by its unique Book_ID.",
+      "type": "object",
+      "properties": {
+        "Title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Book title"
+        },
+        "Author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Book author(s)"
+        },
+        "Publisher": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150,
+          "description": "Publisher name"
+        },
+        "Availability": {
+          "type": "string",
+          "enum": ["Available", "Issued"],
+          "description": "Current availability status"
+        }
+      },
+      "required": ["Title", "Author", "Publisher", "Availability"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "A registered university library member identified by unique Student_ID.",
+      "type": "object",
+      "properties": {
+        "Student_Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full name of the student"
+        },
+        "Department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Academic department (e.g., CSE, CSE(AI), CSE(Data Science))"
+        },
+        "Email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "Normalized lowercase institutional or personal email address"
+        }
+      },
+      "required": ["Student_Name", "Department", "Email"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "An issue/return transaction linking a Book_ID and Student_ID.",
+      "type": "object",
+      "properties": {
+        "Book_ID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced Book_ID"
+        },
+        "Student_ID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Referenced Student_ID"
+        },
+        "Student_Email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Denormalized lowercase student email for secure student-scoped list queries"
+        },
+        "Issue_Date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "ISO date string (YYYY-MM-DD) when the book was issued"
+        },
+        "Due_Date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "ISO date string (YYYY-MM-DD) when the book is due"
+        },
+        "Return_Date": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 10,
+          "description": "Empty string when Issued, or ISO date string (YYYY-MM-DD) when Returned"
+        },
+        "Status": {
+          "type": "string",
+          "enum": ["Issued", "Returned"],
+          "description": "Transaction lifecycle status"
+        }
+      },
+      "required": ["Book_ID", "Student_ID", "Student_Email", "Issue_Date", "Due_Date", "Return_Date", "Status"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Application user profile storing RBAC role, optional linked Student_ID, and active flag.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "librarian", "student"]
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": ["uid", "name", "email", "role", "studentId", "active"]
+    },
+    "BookRequest": {
+      "title": "BookRequest",
+      "description": "A student's request to borrow an available book, awaiting librarian approval.",
+      "type": "object",
+      "properties": {
+        "Book_ID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "Student_ID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "Status": {
+          "type": "string",
+          "enum": ["Pending", "Approved", "Rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of request creation"
+        }
+      },
+      "required": ["Book_ID", "Student_ID", "userId", "Status", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log entry tracking authentication and library mutations.",
+      "type": "object",
+      "properties": {
+        "user": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["user", "userId", "action", "timestamp"]
+    },
+    "RoleAssignment": {
+      "title": "RoleAssignment",
+      "description": "Admin-managed pre-assignment of a role by email before the user signs in for the first time.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "librarian", "student"]
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "studentId", "createdBy", "createdAt"]
+    },
+    "BootstrapMeta": {
+      "title": "BootstrapMeta",
+      "description": "Singleton lock document ensuring only the very first user can bootstrap Administrator role.",
+      "type": "object",
+      "properties": {
+        "firstAdminUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["firstAdminUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/books/{bookId}": {
+      "schema": { "$ref": "#/entities/Book" },
+      "description": "Library catalog books keyed by unique Book_ID."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Registered university students keyed by unique Student_ID."
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Book issue and return transactions keyed by unique Transaction_ID."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user accounts and RBAC roles keyed by Firebase Auth UID."
+    },
+    "/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/BookRequest" },
+      "description": "Student borrow requests awaiting librarian approval."
+    },
+    "/activityLog/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only system activity audit log."
+    },
+    "/roleAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/RoleAssignment" },
+      "description": "Admin-created email-to-role pre-assignments for future logins."
+    },
+    "/meta/{metaId}": {
+      "schema": { "$ref": "#/entities/BootstrapMeta" },
+      "description": "Singleton bootstrap document (/meta/bootstrap) locking first-user admin initialization."
+    }
+  }
+}

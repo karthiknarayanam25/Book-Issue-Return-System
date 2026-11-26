@@ -1,0 +1,6 @@
+{
+  "name": "Book Issue Return System",
+  "description": "University CSE Department Library Management System powered by Cloud Firestore and Firebase Authentication for managing books, members, issues, returns, requests, and reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

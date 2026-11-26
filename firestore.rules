@@ -1,0 +1,491 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitives & Role Helpers
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDate(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidEmail(e) {
+      return e is string && e.size() >= 3 && e.size() <= 160 && e.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function normalizedAuthEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function authEmailKey() {
+      return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'karthiknarayanam25@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveUser() {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (userDocExists() && userDoc().active == true)
+      );
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        isBootstrappedAdmin() ||
+        (userDocExists() && userDoc().active == true && userDoc().role == 'admin')
+      );
+    }
+
+    function isLibrarian() {
+      return isVerified() && userDocExists() && userDoc().active == true && userDoc().role == 'librarian';
+    }
+
+    function isStaff() {
+      return isAdmin() || isLibrarian();
+    }
+
+    function hasPreAssignedRole(roleName) {
+      return exists(/databases/$(database)/documents/roleAssignments/$(authEmailKey())) &&
+        get(/databases/$(database)/documents/roleAssignments/$(authEmailKey())).data.email == normalizedAuthEmail() &&
+        get(/databases/$(database)/documents/roleAssignments/$(authEmailKey())).data.role == roleName;
+    }
+
+    function isBootstrappingFirstAdmin() {
+      return !exists(/databases/$(database)/documents/meta/bootstrap) &&
+        existsAfter(/databases/$(database)/documents/meta/bootstrap) &&
+        getAfter(/databases/$(database)/documents/meta/bootstrap).data.firstAdminUid == request.auth.uid;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+
+    function isValidBook(data) {
+      return data.keys().hasAll(['Title', 'Author', 'Publisher', 'Availability']) &&
+        data.keys().hasOnly(['Title', 'Author', 'Publisher', 'Availability']) &&
+        data.Title is string && data.Title.size() >= 1 && data.Title.size() <= 200 &&
+        data.Author is string && data.Author.size() >= 1 && data.Author.size() <= 150 &&
+        data.Publisher is string && data.Publisher.size() >= 1 && data.Publisher.size() <= 150 &&
+        data.Availability in ['Available', 'Issued'];
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['Student_Name', 'Department', 'Email']) &&
+        data.keys().hasOnly(['Student_Name', 'Department', 'Email']) &&
+        data.Student_Name is string && data.Student_Name.size() >= 1 && data.Student_Name.size() <= 120 &&
+        data.Department is string && data.Department.size() >= 1 && data.Department.size() <= 80 &&
+        isValidEmail(data.Email);
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['Book_ID', 'Student_ID', 'Student_Email', 'Issue_Date', 'Due_Date', 'Return_Date', 'Status']) &&
+        data.keys().hasOnly(['Book_ID', 'Student_ID', 'Student_Email', 'Issue_Date', 'Due_Date', 'Return_Date', 'Status']) &&
+        isValidId(data.Book_ID) && data.Book_ID.size() <= 64 &&
+        isValidId(data.Student_ID) && data.Student_ID.size() <= 64 &&
+        isValidEmail(data.Student_Email) &&
+        isValidDate(data.Issue_Date) &&
+        isValidDate(data.Due_Date) &&
+        data.Status in ['Issued', 'Returned'] &&
+        (
+          (data.Status == 'Issued' && data.Return_Date is string && data.Return_Date == '') ||
+          (data.Status == 'Returned' && isValidDate(data.Return_Date))
+        );
+    }
+
+    function isValidUserAccount(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'studentId', 'active']) &&
+        data.keys().hasOnly(['uid', 'name', 'email', 'role', 'studentId', 'active']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        data.role in ['admin', 'librarian', 'student'] &&
+        data.studentId is string && data.studentId.size() <= 64 &&
+        (data.studentId == '' || isValidId(data.studentId)) &&
+        data.active is bool;
+    }
+
+    function isValidBookRequest(data) {
+      return data.keys().hasAll(['Book_ID', 'Student_ID', 'userId', 'Status', 'createdAt']) &&
+        data.keys().hasOnly(['Book_ID', 'Student_ID', 'userId', 'Status', 'createdAt']) &&
+        isValidId(data.Book_ID) && data.Book_ID.size() <= 64 &&
+        isValidId(data.Student_ID) && data.Student_ID.size() <= 64 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.Status in ['Pending', 'Approved', 'Rejected'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['user', 'userId', 'action', 'timestamp']) &&
+        data.keys().hasOnly(['user', 'userId', 'action', 'timestamp']) &&
+        data.user is string && data.user.size() >= 1 && data.user.size() <= 160 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 300 &&
+        data.timestamp is timestamp;
+    }
+
+    function isValidRoleAssignment(data) {
+      return data.keys().hasAll(['email', 'role', 'studentId', 'createdBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'studentId', 'createdBy', 'createdAt']) &&
+        isValidEmail(data.email) &&
+        data.role in ['admin', 'librarian', 'student'] &&
+        data.studentId is string && data.studentId.size() <= 64 &&
+        (data.studentId == '' || isValidId(data.studentId)) &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidBootstrapMeta(data) {
+      return data.keys().hasAll(['firstAdminUid', 'createdAt']) &&
+        data.keys().hasOnly(['firstAdminUid', 'createdAt']) &&
+        data.firstAdminUid is string && data.firstAdminUid.size() >= 1 && data.firstAdminUid.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: meta (Singleton Bootstrap Lock)
+    // =========================================================================
+    match /meta/{metaId} {
+      allow get: if isVerified() && metaId == 'bootstrap';
+      allow list: if false;
+      allow create: if isVerified() &&
+        metaId == 'bootstrap' &&
+        isValidBootstrapMeta(incoming()) &&
+        incoming().firstAdminUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        !exists(/databases/$(database)/documents/meta/bootstrap);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // Collection: books/{bookId}
+    // =========================================================================
+    match /books/{bookId} {
+      allow get: if isActiveUser() && isValidId(bookId);
+      allow list: if isActiveUser();
+
+      allow create: if isVerified() &&
+        isValidId(bookId) &&
+        isValidBook(incoming()) &&
+        incoming().Availability == 'Available' &&
+        isStaff();
+
+      allow update: if isVerified() &&
+        isValidId(bookId) &&
+        isValidBook(incoming()) &&
+        isStaff() && (
+          isAdmin() ||
+          // Action: Edit catalog details without altering Availability
+          (
+            incoming().Availability == existing().Availability &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['Title', 'Author', 'Publisher'])
+          ) ||
+          // Action: Flip Availability during Issue or Return
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['Availability'])
+          )
+        );
+
+      // Cannot delete a book that is currently Issued
+      allow delete: if isVerified() &&
+        isValidId(bookId) &&
+        existing().Availability == 'Available' &&
+        isStaff();
+    }
+
+    // =========================================================================
+    // Collection: students/{studentId}
+    // =========================================================================
+    match /students/{studentId} {
+      allow get: if isVerified() &&
+        isValidId(studentId) &&
+        (isStaff() || existing().Email == normalizedAuthEmail());
+
+      allow list: if isVerified() &&
+        (isStaff() || resource.data.Email == normalizedAuthEmail());
+
+      allow create: if isVerified() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming()) &&
+        isStaff();
+
+      allow update: if isVerified() &&
+        isValidId(studentId) &&
+        isValidStudent(incoming()) &&
+        isStaff() && (
+          isAdmin() ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['Student_Name', 'Department', 'Email'])
+        );
+
+      allow delete: if isVerified() &&
+        isValidId(studentId) &&
+        isStaff();
+    }
+
+    // =========================================================================
+    // Collection: transactions/{transactionId}
+    // =========================================================================
+    match /transactions/{transactionId} {
+      allow get: if isVerified() &&
+        isValidId(transactionId) &&
+        (isStaff() || existing().Student_Email == normalizedAuthEmail());
+
+      allow list: if isVerified() &&
+        (isStaff() || resource.data.Student_Email == normalizedAuthEmail());
+
+      // Atomicity Guarantee: Issuing a book must atomically flip book from Available -> Issued
+      allow create: if isVerified() &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        isStaff() &&
+        exists(/databases/$(database)/documents/books/$(incoming().Book_ID)) &&
+        exists(/databases/$(database)/documents/students/$(incoming().Student_ID)) && (
+          // Standard Issue Transaction
+          (
+            incoming().Status == 'Issued' &&
+            get(/databases/$(database)/documents/books/$(incoming().Book_ID)).data.Availability == 'Available' &&
+            getAfter(/databases/$(database)/documents/books/$(incoming().Book_ID)).data.Availability == 'Issued'
+          ) ||
+          // Admin-only historical seed record (already Returned)
+          (
+            isAdmin() &&
+            incoming().Status == 'Returned'
+          )
+        );
+
+      // Atomicity & Terminal State Locking on Return
+      allow update: if isVerified() &&
+        isValidId(transactionId) &&
+        isValidTransaction(incoming()) &&
+        incoming().Book_ID == existing().Book_ID &&
+        incoming().Student_ID == existing().Student_ID &&
+        incoming().Issue_Date == existing().Issue_Date &&
+        isStaff() && (
+          // Action: Return an Issued book
+          (
+            existing().Status == 'Issued' &&
+            incoming().Status == 'Returned' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['Return_Date', 'Status']) &&
+            getAfter(/databases/$(database)/documents/books/$(existing().Book_ID)).data.Availability == 'Available'
+          ) ||
+          // Action: Sync Student_Email when student's email is edited by staff
+          (
+            incoming().Status == existing().Status &&
+            incoming().Return_Date == existing().Return_Date &&
+            incoming().Due_Date == existing().Due_Date &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['Student_Email'])
+          ) ||
+          // Admin override
+          isAdmin()
+        );
+
+      allow delete: if isVerified() && isValidId(transactionId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: users/{uid} (PII Isolated to Owner or Staff/Admin)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isStaff());
+      allow list: if isVerified() && isStaff();
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == uid && (
+          isAdmin() ||
+          (
+            request.auth.uid == uid &&
+            incoming().email == normalizedAuthEmail() &&
+            incoming().active == true &&
+            (
+              // Case A: First-ever user or runtime bootstrapped admin
+              (incoming().role == 'admin' && (isBootstrappedAdmin() || isBootstrappingFirstAdmin())) ||
+              // Case B: Admin pre-assigned librarian/admin role by email
+              (incoming().role in ['admin', 'librarian'] && hasPreAssignedRole(incoming().role)) ||
+              // Case C: Default student role
+              (incoming().role == 'student')
+            ) &&
+            (
+              incoming().studentId == '' ||
+              (
+                exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+                get(/databases/$(database)/documents/students/$(incoming().studentId)).data.Email == normalizedAuthEmail()
+              )
+            )
+          )
+        );
+
+      allow update: if isVerified() &&
+        isValidId(uid) &&
+        isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid && (
+          // Tier 1: Admin manages role, active status, studentId, name
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'active', 'studentId', 'name'])
+          ) ||
+          // Tier 2: Librarian can link/unlink studentId on student accounts
+          (
+            isLibrarian() &&
+            existing().role == 'student' &&
+            incoming().role == 'student' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['studentId'])
+          ) ||
+          // Tier 3: User updates own display name or auto-links matching student record
+          (
+            request.auth.uid == uid &&
+            existing().active == true &&
+            incoming().role == existing().role &&
+            incoming().active == existing().active &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'studentId']) &&
+            (
+              incoming().studentId == existing().studentId ||
+              incoming().studentId == '' ||
+              (
+                exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+                get(/databases/$(database)/documents/students/$(incoming().studentId)).data.Email == normalizedAuthEmail()
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(uid) && isAdmin() && request.auth.uid != uid;
+    }
+
+    // =========================================================================
+    // Collection: roleAssignments/{assignmentId}
+    // =========================================================================
+    match /roleAssignments/{assignmentId} {
+      allow get: if isVerified() &&
+        isValidId(assignmentId) &&
+        (isAdmin() || assignmentId == authEmailKey());
+
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(assignmentId) &&
+        isValidRoleAssignment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(assignmentId) &&
+        isValidRoleAssignment(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'studentId']);
+
+      allow delete: if isVerified() && isValidId(assignmentId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: requests/{requestId}
+    // =========================================================================
+    match /requests/{requestId} {
+      allow get: if isVerified() &&
+        isValidId(requestId) &&
+        (isStaff() || existing().userId == request.auth.uid);
+
+      allow list: if isVerified() &&
+        (isStaff() || resource.data.userId == request.auth.uid);
+
+      // Student creates Pending request for themselves on an Available book
+      allow create: if isVerified() &&
+        isValidId(requestId) &&
+        isValidBookRequest(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().Status == 'Pending' &&
+        incoming().createdAt == request.time &&
+        userDocExists() &&
+        userDoc().active == true &&
+        userDoc().studentId != '' &&
+        incoming().Student_ID == userDoc().studentId &&
+        exists(/databases/$(database)/documents/books/$(incoming().Book_ID)) &&
+        get(/databases/$(database)/documents/books/$(incoming().Book_ID)).data.Availability == 'Available' &&
+        exists(/databases/$(database)/documents/students/$(incoming().Student_ID));
+
+      // Librarian/Admin approves (atomically issuing book) or rejects a Pending request
+      allow update: if isVerified() &&
+        isValidId(requestId) &&
+        isValidBookRequest(incoming()) &&
+        incoming().Book_ID == existing().Book_ID &&
+        incoming().Student_ID == existing().Student_ID &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        isStaff() && (
+          // Action: Approve request (must atomically issue book)
+          (
+            existing().Status == 'Pending' &&
+            incoming().Status == 'Approved' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['Status']) &&
+            getAfter(/databases/$(database)/documents/books/$(existing().Book_ID)).data.Availability == 'Issued'
+          ) ||
+          // Action: Reject request
+          (
+            existing().Status == 'Pending' &&
+            incoming().Status == 'Rejected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['Status'])
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if isVerified() && isValidId(requestId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: activityLog/{logId} (Immutable Audit Trail)
+    // =========================================================================
+    match /activityLog/{logId} {
+      allow get: if isVerified() && isValidId(logId) && isAdmin();
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isActiveUser() &&
+        isValidId(logId) &&
+        isValidActivityLog(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().timestamp == request.time;
+
+      allow update, delete: if false;
+    }
+  }
+}
